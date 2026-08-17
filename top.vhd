@@ -1,0 +1,473 @@
+--library ieee;
+--use ieee.std_logic_1164.all;
+--use ieee.numeric_std.all;
+--
+--library work;
+--use work.Gates.all;
+--
+--entity top is
+--    port (
+--        clk, reset, init : in std_logic;
+--        mem_init_data, mem_init_addr : in std_logic_vector(15 downto 0);
+--        T1_qt, T2_qt, IR_qt, PC_qt, SE_outt, RF_d1t, RF_d2t, RF_d3t, ALU_at, ALU_bt, ALU_ct, mem_data_outt : out std_logic_vector(15 downto 0)
+--    );
+--end top;
+--
+--architecture bhv of top is
+--
+--    -- COMPONENT DECLARATIONS
+--
+--    component register_file is
+--        port (
+--            clk : in std_logic;
+--            rst : in std_logic;
+--            en : in std_logic;
+--            addr_w : in std_logic_vector(2 downto 0);
+--            addr_r1 : in std_logic_vector(2 downto 0);
+--            addr_r2 : in std_logic_vector(2 downto 0);
+--            data_in : in std_logic_vector(15 downto 0);
+--            data_out1 : out std_logic_vector(15 downto 0);
+--            data_out2 : out std_logic_vector(15 downto 0)
+--        );
+--    end component;
+--
+--    component sign_extension is
+--        port (
+--            IR_6 : in std_logic_vector(5 downto 0);
+--            IR_9 : in std_logic_vector(8 downto 0);
+--            w13 : in std_logic;
+--            output_signal : out std_logic_vector(15 downto 0)
+--        );
+--    end component;
+--
+--    component alu is
+--        port (
+--            a, b : in std_logic_vector(15 downto 0);
+--            alu_ctrl : in std_logic_vector(2 downto 0);
+--            result : out std_logic_vector(15 downto 0);
+--            c, z : out std_logic
+--        );
+--    end component;
+--	 component instruction_memory is
+--    port (
+--        in_mem_addr : in std_logic_vector(4 downto 0);  -- FIXED!
+--        in_mem_data_out : out std_logic_vector(15 downto 0);
+--        in_mem_read : in std_logic;
+--        in_mem_clk : in std_logic;
+--        rst : in std_logic
+--		);
+--	end component;
+--
+--	component data_memory is
+--    port (
+--        mem_addr : in std_logic_vector(4 downto 0);  -- FIXED!
+--        mem_data_in : in std_logic_vector(15 downto 0);
+--        mem_data_out : out std_logic_vector(15 downto 0);
+--        mem_read : in std_logic;
+--        mem_write : in std_logic;
+--        mem_clk : in std_logic;
+--        rst : in std_logic
+--		);
+--	end component;
+--    -- INTERNAL SIGNALS
+--    signal mem_data_out, mem_addr, mem_data_in : std_logic_vector(15 downto 0);
+--    signal RF_d1, RF_d2 : std_logic_vector(15 downto 0);
+--    signal PC_q : std_logic_vector(4 downto 0) := (others => '0');
+--    signal SE_out : std_logic_vector(15 downto 0);
+--    signal ALU_result : std_logic_vector(15 downto 0);
+--    signal ALU_a, ALU_b : std_logic_vector(15 downto 0);
+--
+--    -- pipeline registers
+--    signal IF_ID_IR, IF_ID_PC : std_logic_vector(15 downto 0);
+--    signal ID_EX_IR, ID_EX_PC : std_logic_vector(15 downto 0);
+--    signal ID_EX_RF_D1, ID_EX_RF_D2 : std_logic_vector(15 downto 0);
+--    signal ID_EX_Imm : std_logic_vector(15 downto 0);
+--    signal ID_EX_ALU_ctrl : std_logic_vector(2 downto 0);
+--    signal ID_EX_RF_enable, ID_EX_mem_read, ID_EX_mem_write, ID_EX_mem_to_reg : std_logic;
+--    signal ID_EX_dest_reg : std_logic_vector(2 downto 0);
+--
+--    signal EX_MEM_ALU_result : std_logic_vector(15 downto 0);
+--    signal EX_MEM_RF_D2 : std_logic_vector(15 downto 0);
+--    signal EX_MEM_dest_reg : std_logic_vector(2 downto 0);
+--    signal EX_MEM_RF_enable, EX_MEM_mem_read, EX_MEM_mem_write, EX_MEM_mem_to_reg : std_logic;
+--
+--    signal MEM_WB_mem_data, MEM_WB_ALU_result : std_logic_vector(15 downto 0);
+--    signal MEM_WB_dest_reg : std_logic_vector(2 downto 0);
+--    signal MEM_WB_RF_enable, MEM_WB_mem_to_reg : std_logic;
+--
+--    -- Writeback mux output
+--    signal WB_data_in : std_logic_vector(15 downto 0);
+--
+--begin
+--
+--    ----------------------------------------------------
+--    -- DATA MEMORY INSTANTIATION
+--    ----------------------------------------------------
+--    mem_inst: data_memory
+--        port map (
+--            mem_addr => mem_addr,
+--            mem_data_in => mem_data_in,
+--            mem_data_out => mem_data_out,
+--            mem_read => EX_MEM_mem_read,
+--            mem_write => EX_MEM_mem_write,
+--            mem_clk => clk,
+--            rst => reset,
+--        );
+--	instr_mem_inst : instruction_memory
+--    port map (
+--        clk   => clk,
+--        addr  => PC_q(4 downto 0),   -- PC_q becomes the address
+--        instr => instr_data          -- instr_data goes to your IF_ID_IR assignment
+--    );
+--    ----------------------------------------------------
+--    -- REGISTER FILE INSTANTIATION
+--    ----------------------------------------------------
+--    rf_inst: register_file
+--        port map (
+--            clk => clk,
+--            rst => reset,
+--            en => MEM_WB_RF_enable,
+--            addr_w => MEM_WB_dest_reg,
+--            addr_r1 => IF_ID_IR(11 downto 9),
+--            addr_r2 => IF_ID_IR(8 downto 6),
+--            data_in => WB_data_in,
+--            data_out1 => RF_d1,
+--            data_out2 => RF_d2
+--        );
+--    ----------------------------------------------------
+--    -- SIGN EXTENSION
+--    ----------------------------------------------------
+--    sign_ext_inst: sign_extension
+--        port map (
+--            IR_6 => IF_ID_IR(5 downto 0),
+--            IR_9 => IF_ID_IR(8 downto 0),
+--            w13 => '0', -- no variable select for now
+--            output_signal => SE_out
+--        );
+--
+--    ----------------------------------------------------
+--    -- ALU
+--    ----------------------------------------------------
+--    alu_inst: alu
+--        port map (
+--            a => ALU_a,
+--            b => ALU_b,
+--            alu_ctrl => ID_EX_ALU_ctrl,
+--            result => ALU_result,
+--            c => c_out,
+--            z => z_out
+--        );
+--
+--    ----------------------------------------------------
+--    -- PIPELINE STAGES
+--    ----------------------------------------------------
+--
+--    -- 1. Instruction Fetch (IF) Stage
+--process(clk)
+--begin
+--    if rising_edge(clk) then
+--        if reset = '1' then
+--            -- Reset PC and pipeline registers
+--            PC_q <= (others => '0');
+--            IF_ID_IR <= (others => '0');
+--            IF_ID_PC <= (others => '0');
+--        elsif PCen = '1' then
+--            -- 1. Fetch instruction from Instruction Memory using current PC
+--            IF_ID_IR <= instr_data; -- <-- Take output from instruction memory
+--            IF_ID_PC <= PC_q;        -- Store current PC in pipeline register between IF/ID
+--
+--            -- 2. Increment PC
+--            IncrPC <= std_logic_vector(unsigned(PC_q) + 1); -- PC + 1 (word addressing)
+--
+--            -- 3. Decide NextPC through MUX
+--            if PCSrc = '1' then
+--                NextPC <= BranchAddr; -- Branch/jump target
+--            else
+--                NextPC <= IncrPC;     -- Sequential
+--            end if;
+--
+--            -- 4. Update PC register
+--            PC_q <= NextPC;
+--        end if;
+--    end if;
+--end process;
+----done-@ishan make Instruction memory and the IF_ID_IR and IF_ID_PC pipeline registers
+---- done made instruction memory and modified the fetch accordingly
+--	 -- 2. Instruction Decode (ID) Stage
+--process(clk)
+--begin
+--    if rising_edge(clk) then
+--        if reset = '1' then
+--            -- Reset all pipeline registers
+--            ID_EX_IR <= (others => '0');
+--            ID_EX_PC <= (others => '0');
+--            ID_EX_RF_D1 <= (others => '0');
+--            ID_EX_RF_D2 <= (others => '0');
+--            ID_EX_Imm <= (others => '0');
+--            ID_EX_ALU_ctrl <= (others => '0');
+--            ID_EX_RF_enable <= '0';
+--            ID_EX_mem_read <= '0';
+--            ID_EX_mem_write <= '0';
+--            ID_EX_mem_to_reg <= '0';
+--            ID_EX_dest_reg <= (others => '0');
+--            ID_EX_Jump <= '0';
+--            ID_EX_Branch <= '0';
+--            ID_EX_PC_branch <= (others => '0');
+--
+--        elsif PCen = '1' then
+--            -- Pass Instruction and PC
+--            ID_EX_IR <= IF_ID_IR;
+--            ID_EX_PC <= IF_ID_PC;
+--
+--            -- Extract register fields (3-bit addresses)
+--            rs <= IF_ID_IR(11 downto 9);
+--            rt <= IF_ID_IR(8 downto 6);
+--				
+--
+--            -- Immediate generation: control w13 based on opcode
+--            if IF_ID_IR(15 downto 12) = "0101" then -- ADDI
+--                w13 <= '1'; -- Use 6-bit immediate
+--            elsif IF_ID_IR(15 downto 12) = "0111" then -- JRI
+--                w13 <= '0'; -- Use 9-bit immediate
+--            else
+--                w13 <= '1'; -- Default
+--            end if;
+--
+--            -- Set immediate from sign extension module output
+--            ID_EX_Imm <= Imm_out;
+--
+--            -- Control Signal Decoding
+--            case IF_ID_IR(15 downto 12) is
+--                when "0000" => -- LW
+--                    ID_EX_ALU_ctrl <= "000";
+--                    ID_EX_RF_enable <= '1';
+--                    ID_EX_mem_read <= '1';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '1';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0001" => -- SW
+--                    ID_EX_ALU_ctrl <= "000";
+--                    ID_EX_RF_enable <= '0';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '1';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0010" => -- ADD
+--                    ID_EX_ALU_ctrl <= "000";
+--                    ID_EX_RF_enable <= '1';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0011" => -- SUB
+--                    ID_EX_ALU_ctrl <= "010";
+--                    ID_EX_RF_enable <= '1';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0100" => -- MUL
+--                    ID_EX_ALU_ctrl <= "011";
+--                    ID_EX_RF_enable <= '1';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0101" => -- ADDI
+--                    ID_EX_ALU_ctrl <= "000";
+--                    ID_EX_RF_enable <= '1';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0110" => -- SLL
+--                    ID_EX_ALU_ctrl <= "111";
+--                    ID_EX_RF_enable <= '1';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--
+--                when "0111" => -- JRI
+--                    ID_EX_ALU_ctrl <= "000";
+--                    ID_EX_RF_enable <= '0';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '1';
+--                    ID_EX_Branch <= '0';
+--
+--                when others =>
+--                    ID_EX_ALU_ctrl <= "000";
+--                    ID_EX_RF_enable <= '0';
+--                    ID_EX_mem_read <= '0';
+--                    ID_EX_mem_write <= '0';
+--                    ID_EX_mem_to_reg <= '0';
+--                    ID_EX_Jump <= '0';
+--                    ID_EX_Branch <= '0';
+--            end case;
+--
+--            -- Destination Register (set to rs by default, or change as needed)
+--            ID_EX_dest_reg <= rs;
+--
+--            -- Calculate PC branch address
+--            if (ID_EX_Branch = '1' or ID_EX_Jump = '1') then
+--                ID_EX_PC_branch <= std_logic_vector(unsigned(ID_EX_PC) + unsigned(ID_EX_Imm) * 2);
+--            else
+--                ID_EX_PC_branch <= (others => '0');
+--            end if;
+--
+--            -- Pass Register Data
+--            ID_EX_RF_D1 <= RF_d1;
+--            ID_EX_RF_D2 <= RF_d2;
+--        end if;
+--    end if;
+--end process;
+----done @ishan check are the pipeline registers correctly implemented, and the control signals once
+--
+--    -- 3. Execute (EX) Stage
+--process(clk)
+--begin
+--    if rising_edge(clk) then
+--        if reset = '1' then
+--            -- Reset all outputs
+--            EX_MEM_ALU_result <= (others => '0');
+--            EX_MEM_RF_D2 <= (others => '0');
+--            EX_MEM_dest_reg <= (others => '0');
+--            EX_MEM_RF_enable <= '0';
+--            EX_MEM_mem_read <= '0';
+--            EX_MEM_mem_write <= '0';
+--            EX_MEM_mem_to_reg <= '0';
+--            CCR <= (others => '0');
+--        else
+--            ----------------------------------------------------------------------
+--            -- 1. ALU Operand A selection (with forwarding MUX)
+--            ----------------------------------------------------------------------
+--            case ForwardA is
+--                when "00" => Forwarded_ALU_a <= ID_EX_RF_D1; -- Normal
+--                when "01" => Forwarded_ALU_a <= EX_MEM_ALU_result; -- Forward from EX/MEM
+--                when "10" => Forwarded_ALU_a <= MEM_WB_data; -- Forward from MEM/WB
+--                when others => Forwarded_ALU_a <= (others => '0');
+--            end case;
+--
+--            ----------------------------------------------------------------------
+--            -- 2. ALU Operand B selection (with forwarding MUX + Immediate MUX)
+--            ----------------------------------------------------------------------
+--            case ForwardB is
+--                when "00" => Forwarded_ALU_b <= ID_EX_RF_D2;
+--                when "01" => Forwarded_ALU_b <= EX_MEM_ALU_result;
+--                when "10" => Forwarded_ALU_b <= MEM_WB_data;
+--                when others => Forwarded_ALU_b <= (others => '0');
+--            end case;
+--
+--            if ALUSrc = '1' then
+--                Operand_B <= ID_EX_Imm; -- Immediate value
+--            else
+--                Operand_B <= Forwarded_ALU_b; -- Register value
+--            end if;
+----done
+--            ----------------------------------------------------------------------
+--            -- 3. ALU Operation
+--            ----------------------------------------------------------------------
+--            ALU_Operation <= ID_EX_ALU_ctrl; -- ALU control from decode stage
+--
+--            case ALU_Operation is
+--                when "000" => -- ADD
+--                    ALU_result <= std_logic_vector(unsigned(Forwarded_ALU_a) + unsigned(Operand_B));
+--                when "001" => -- SUB
+--                    ALU_result <= std_logic_vector(unsigned(Forwarded_ALU_a) - unsigned(Operand_B));
+--                when "010" => -- AND
+--                    ALU_result <= Forwarded_ALU_a and Operand_B;
+--                when "011" => -- OR
+--                    ALU_result <= Forwarded_ALU_a or Operand_B;
+--                when "100" => -- XOR
+--                    ALU_result <= Forwarded_ALU_a xor Operand_B;
+--                when "101" => -- SLT
+--                    if (signed(Forwarded_ALU_a) < signed(Operand_B)) then
+--                        ALU_result <= (others => '0'); ALU_result(0) <= '1';
+--                    else
+--                        ALU_result <= (others => '0');
+--                    end if;
+--                 when "110" => -- MUL (4x4 multiplier)
+--        ALU_result <= std_logic_vector(
+--            resize(unsigned(Forwarded_ALU_a(3 downto 0)) * unsigned(Operand_B(3 downto 0)), 16)
+--        );
+--
+--    when "111" => -- SLL (Shift Left Logical by amount given by Operand_B(3 downto 0))
+--        ALU_result <= std_logic_vector(
+--            shift_left(unsigned(Forwarded_ALU_a), to_integer(unsigned(Operand_B(3 downto 0))))
+--        );
+--
+--    when others =>
+--        ALU_result <= (others => '0');
+--end case;
+--            ----------------------------------------------------------------------
+--            -- 5. Pass values to EX/MEM pipeline register
+--            ----------------------------------------------------------------------
+--            EX_MEM_ALU_result <= ALU_result;
+--            EX_MEM_RF_D2 <= Forwarded_ALU_b;
+--            EX_MEM_dest_reg <= ID_EX_dest_reg;
+--            EX_MEM_RF_enable <= ID_EX_RF_enable;
+--            EX_MEM_mem_read <= ID_EX_mem_read;
+--            EX_MEM_mem_write <= ID_EX_mem_write;
+--            EX_MEM_mem_to_reg <= ID_EX_mem_to_reg;
+--        end if;
+--    end if;
+--end process;
+--
+----done @ishan think about using ALU or not, and check if the working is correct or not
+--    -- 4. Memory (MEM) Stage
+--    mem_data_in <= EX_MEM_RF_D2; -- For store (SW) instructions
+--
+--process(clk)
+--begin
+--    if rising_edge(clk) then
+--        -- Drive control signals to the data memory
+--        mem_addr <= EX_MEM_ALU_result(2 downto 0); -- address from ALU result
+----        mem_data_in <= EX_MEM_RF_D2;              -- data to be written
+--
+--        mem_read  <= EX_MEM_MEM(1); -- Memory Read signal
+--        mem_write <= EX_MEM_MEM(0); -- Memory Write signal
+--		 
+--        -- Memory Read output capture
+--        if mem_read = '1' then
+--            read_data <= mem_data_out; -- Read from memory
+--        else
+--            read_data <= (others => '0'); -- No read => output cleared
+--        end if;
+--    end if;
+--end process;
+--
+--    -- Connect internal signal to output
+--    RD <= read_data;--find regsiter the output
+----done @ishan check for for data memory 
+--    -- 5. Write Back (WB) Stage
+--process(clk)
+--begin
+--    if rising_edge(clk) then
+--        if reset = '1' then
+--            WB_data_in <= (others => '0');
+--        else
+--            if MEM_WB_mem_to_reg = '1' then
+--                WB_data_in <= MEM_WB_mem_data;
+--            else
+--                WB_data_in <= MEM_WB_ALU_result;
+--            end if;
+--        end if;
+--    end if;
+--end process;
+--
+--end bhv;

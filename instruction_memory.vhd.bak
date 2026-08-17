@@ -1,0 +1,43 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity instruction_memory is
+  generic (
+    INSTR_WIDTH : integer := 16;
+    INSTR_DEPTH : integer := 32  -- 5 bits for address (0 to 31)
+  );
+  port (
+    clk    : in std_logic;
+    addr   : in std_logic_vector(4 downto 0);  -- 5-bit address
+    instr  : out std_logic_vector(INSTR_WIDTH-1 downto 0)
+  );
+end instruction_memory;
+
+architecture rtl of instruction_memory is
+
+  -- Type and signal for instruction memory
+  type mem_type is array (0 to INSTR_DEPTH-1) of std_logic_vector(INSTR_WIDTH-1 downto 0);
+  signal mem : mem_type := (
+    0  => x"1234",
+    1  => x"5678",
+    2  => x"9ABC",
+    3  => x"DEF0",
+    4  => x"1111",
+    5  => x"2222",
+    6  => x"3333",
+    7  => x"4444",
+    others => (others => '0') -- Initialize remaining with zeros
+  );
+
+begin
+
+  -- Synchronous read
+  process(clk)
+  begin
+    if rising_edge(clk) then
+      instr <= mem(to_integer(unsigned(addr)));
+    end if;
+  end process;
+
+end rtl;

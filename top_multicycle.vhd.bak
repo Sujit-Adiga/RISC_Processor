@@ -1,0 +1,254 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+library work;
+use work.Gates.all;
+
+entity top_multicycle is
+  port (
+    clk        : in  std_logic;
+    reset      : in  std_logic;
+    rf_debug0  : out std_logic_vector(15 downto 0);
+    rf_debug1  : out std_logic_vector(15 downto 0);
+    rf_debug2  : out std_logic_vector(15 downto 0);
+    im_instrA  : out std_logic_vector(15 downto 0);
+    alu_answer : out std_logic_vector(15 downto 0);
+    pc         : out std_logic_vector(4 downto 0);
+    dm_debugA  : out std_logic_vector(15 downto 0);
+    dm_debugB  : out std_logic_vector(15 downto 0)
+  );
+end entity;
+
+architecture rtl of top_multicycle is
+
+  -- CPU Main FSM States
+  type state_type is (IFETCH, IDECODE, EXECUTE, MEM, WB);
+  signal state, next_state : state_type := IFETCH;
+
+  -- Shared datapath registers
+  signal PC_reg        : std_logic_vector(4 downto 0);
+  signal IR            : std_logic_vector(15 downto 0);
+  signal A_reg, B_reg  : std_logic_vector(15 downto 0);
+  signal ALU_out       : std_logic_vector(15 downto 0);
+  signal MDR           : std_logic_vector(15 downto 0);  -- Memory Data Register
+  signal SE_imm        : std_logic_vector(15 downto 0);
+
+  -- Control signals (driven by state machine)
+  signal mem_read, mem_write    : std_logic;
+  signal reg_write, mem_to_reg  : std_logic;
+  signal ALU_op                 : std_logic_vector(2 downto 0);
+  signal ALU_src_imm            : std_logic;
+  signal PC_write, PC_src_branch: std_logic;
+  signal Rd_addr, Rs_addr, Rt_addr, Wb_addr : std_logic_vector(2 downto 0);
+
+  -- Wires to components
+  signal instr_from_mem : std_logic_vector(15 downto 0);
+  signal data_from_mem  : std_logic_vector(15 downto 0);
+
+begin
+
+  ----------------------------------------------------------------------------
+  -- Instruction Memory (read‐only, synchronous)
+  ----------------------------------------------------------------------------
+  instr_mem_inst: entity work.instruction_memory
+    port map (
+      clk   => clk,
+      addr  => PC_reg,
+      instr => instr_from_mem
+    );
+
+  ----------------------------------------------------------------------------
+  -- Data Memory (synchronous read/write)
+  ----------------------------------------------------------------------------
+  data_mem_inst: entity work.data_memory
+    port map (
+      mem_addr   => std_logic_vector(resize(unsigned(ALU_out(4 downto 0)), 5)),
+      mem_data_in=> B_reg,
+      mem_data_out=> data_from_mem,
+      mem_read   => mem_read,
+      mem_write  => mem_write,
+      mem_clk    => clk,
+      rst        => reset
+    );
+
+  ----------------------------------------------------------------------------
+  -- Register File
+  ----------------------------------------------------------------------------
+  regfile_inst: entity work.reg_memory
+    port map (
+      clk        => clk,
+      rst        => reset,
+      data_in    => (others => '0'),   -- Will be connected in WB phase
+      addr_wr    => Wb_addr,
+      addr_1     => Rs_addr,
+      addr_2     => Rt_addr,
+      addr_3     => (others=>'0'),
+      data_out_1 => A_reg,
+      data_out_2 => B_reg,
+      data_out_3 => open,
+      mem_read   => '1',
+      mem_write  => reg_write
+    );
+
+  ----------------------------------------------------------------------------
+  -- Sign‐extension
+  ----------------------------------------------------------------------------
+  sign_ext_inst: entity work.sign_extension
+    port map (
+      IR_6           => IR(5 downto 0),
+      IR_9           => IR(8 downto 0),
+      w13            => '1',  -- always sign‐extend
+      output_signal => SE_imm
+    );
+
+  ----------------------------------------------------------------------------
+  -- ALU (combinational)
+  ----------------------------------------------------------------------------
+  process(A_reg, B_reg, SE_imm, ALU_op, ALU_src_imm)
+    variable B_mux : unsigned(15 downto 0);
+    variable R     : unsigned(15 downto 0);
+  begin
+    if ALU_src_imm = '1' then
+      B_mux := unsigned(SE_imm);
+    else
+      B_mux := unsigned(B_reg);
+    end if;
+    case ALU_op is
+      when "010" => R := unsigned(A_reg) + B_mux;       -- ADD
+      when "011" => R := unsigned(A_reg) - B_mux;       -- SUB
+      when "100" => R := unsigned(A_reg(3 downto 0)) * unsigned(B_mux(3 downto 0)); -- MUL
+      when "101" => R := unsigned(A_reg) + B_mux;       -- ADDI
+      when "110" => R := shift_left(unsigned(A_reg), to_integer(B_mux(3 downto 0))); -- SLL
+      when others=> R := (others => '0');
+    end case;
+    ALU_out <= std_logic_vector(R);
+  end process;
+
+  ----------------------------------------------------------------------------
+  -- Main FSM: State register and next‐state logic
+  ----------------------------------------------------------------------------
+  process(clk, reset)
+  begin
+    if reset = '1' then
+      state  <= IFETCH;
+      PC_reg <= (others => '0');
+    elsif rising_edge(clk) then
+      state  <= next_state;
+      -- PC update
+      if PC_write = '1' then
+        if PC_src_branch = '1' then
+          PC_reg <= std_logic_vector(resize(unsigned(A_reg) + unsigned(SE_imm)*2, 5));
+        else
+          PC_reg <= std_logic_vector(unsigned(PC_reg) + 1);
+        end if;
+      end if;
+    end if;
+  end process;
+
+  ----------------------------------------------------------------------------
+  -- Next‐state & control outputs
+  ----------------------------------------------------------------------------
+  process(state)
+  begin
+    -- Default control values
+    mem_read      <= '0';  mem_write <= '0';
+    reg_write     <= '0';  mem_to_reg <= '0';
+    ALU_src_imm   <= '0';  ALU_op     <= (others => '0');
+    PC_write      <= '0';  PC_src_branch <= '0';
+    Rs_addr       <= (others => '0');
+    Rt_addr       <= (others => '0');
+    Wb_addr       <= (others => '0');
+
+    case state is
+      -- Fetch instruction
+      when IFETCH =>
+        PC_write    <= '1';
+        next_state  <= IDECODE;
+
+      -- Latch instruction and set up decode
+      when IDECODE =>
+        IR          <= instr_from_mem;
+        -- parse register fields
+        Rs_addr     <= IR(11 downto 9);
+        Rt_addr     <= IR(8 downto 6);
+        Wb_addr     <= IR(5 downto 3);
+        next_state  <= EXECUTE;
+
+      -- Perform ALU or branch calculation
+      when EXECUTE =>
+        -- choose ALU_op & ALU_src_imm based on opcode
+        case IR(15 downto 12) is
+          when "0000" =>  -- LW
+            ALU_op       <= "010";  -- ADD
+            ALU_src_imm  <= '1';
+          when "0001" =>  -- SW
+            ALU_op       <= "010";
+            ALU_src_imm  <= '1';
+          when "0010" =>  -- ADD
+            ALU_op       <= "010";
+          when "0011" =>  -- SUB
+            ALU_op       <= "011";
+          when "0100" =>  -- MUL
+            ALU_op       <= "100";
+          when "0101" =>  -- ADDI
+            ALU_op       <= "101";  ALU_src_imm <= '1';
+          when "0110" =>  -- SLL
+            ALU_op       <= "110";
+          when "0111" =>  -- JRI
+            PC_write     <= '1';
+            PC_src_branch<= '1';
+            next_state   <= IFETCH;
+            return;
+          when others =>
+            null;
+        end case;
+        next_state <= MEM;
+
+      -- Memory access for loads/stores
+      when MEM =>
+        if IR(15 downto 12) = "0000" then  -- LW
+          mem_read   <= '1';
+        elsif IR(15 downto 12) = "0001" then  -- SW
+          mem_write  <= '1';
+        end if;
+        next_state  <= WB;
+
+      -- Write back to register file
+      when WB =>
+        if IR(15 downto 12) = "0000" then  -- LW
+          MDR       <= data_from_mem;
+          mem_to_reg<= '1';
+        else
+          MDR       <= ALU_out;
+          mem_to_reg<= '0';
+        end if;
+        reg_write   <= '1';
+        Wb_addr     <= IR(5 downto 3);
+        next_state  <= IFETCH;
+    end case;
+  end process;
+
+  ----------------------------------------------------------------------------
+  -- Drive the Write‐Back and debug outputs
+  ----------------------------------------------------------------------------
+  process(clk)
+  begin
+    if rising_edge(clk) then
+      if state = WB then
+        -- connect MDR or ALU_out to regfile data_in
+        regfile_inst.data_in <= (others => 'Z'); -- inferred via mem_to_reg
+      end if;
+      -- debug outputs
+      rf_debug0  <= A_reg;
+      rf_debug1  <= B_reg;
+      rf_debug2  <= IR;
+      im_instrA  <= instr_from_mem;
+      alu_answer <= ALU_out;
+      pc         <= PC_reg;
+      dm_debugA  <= data_from_mem;
+      dm_debugB  <= MDR;
+    end if;
+  end process;
+
+end architecture;

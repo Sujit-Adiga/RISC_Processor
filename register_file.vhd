@@ -1,0 +1,72 @@
+--library IEEE;
+--use IEEE.STD_LOGIC_1164.ALL;
+--use IEEE.NUMERIC_STD.ALL;
+--
+--entity register_file is
+--    port (
+--        clk : in std_logic;
+--        rst : in std_logic;
+--        en  : in std_logic;
+--        addr_w : in std_logic_vector(2 downto 0);  -- 3-bit write address
+--        addr_r1 : in std_logic_vector(2 downto 0); -- 3-bit read address 1
+--        addr_r2 : in std_logic_vector(2 downto 0); -- 3-bit read address 2
+--		  addr_r3 : in std_logic_vector(2 downto 0); -- 3-bit read address 3
+--        data_in : in std_logic_vector(15 downto 0);
+--        data_out1 : out std_logic_vector(15 downto 0);
+--		  data_out2 : out std_logic_vector(15 downto 0);
+--        data_out3 : out std_logic_vector(15 downto 0)
+--    );
+--end entity register_file;
+--
+--architecture struct of register_file is
+--
+--    type reg_array_type is array (0 to 7) of std_logic_vector(15 downto 0);
+--    signal reg_outputs : reg_array_type;
+--    signal enable : std_logic_vector(7 downto 0);
+--
+--begin
+--
+--    -- DEMUX to enable one of 8 registers
+--    demux : entity work.demux_1to8
+--        port map (
+--            data_in => en,
+--            Sel => addr_w,
+--            Y => enable
+--        );
+--
+--    -- Generate 8 registers
+--    gen_regs : for i in 0 to 7 generate
+--        reg_inst : entity work.reg16
+--            port map (
+--                D => data_in,
+--                clk => clk,
+--                rst => rst,
+--                en => enable(i),
+--                Q => reg_outputs(i)
+--            );
+--    end generate gen_regs;
+--
+--    -- Read port 1
+--    data_D1 : entity work.mux_reg
+--        port map (
+--            reg_array => reg_outputs,
+--            sel => addr_r1,
+--            data_out => data_out1
+--        );
+--
+--    -- Read port 2
+--    data_D2 : entity work.mux_reg
+--        port map (
+--            reg_array => reg_outputs,
+--            sel => addr_r2,
+--            data_out => data_out2
+--        );
+--	-- Read port 2
+--    data_D3 : entity work.mux_reg
+--        port map (
+--            reg_array => reg_outputs,
+--            sel => addr_r3,
+--            data_out => data_out3
+--        );
+--	
+--end architecture struct;
